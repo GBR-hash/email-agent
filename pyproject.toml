@@ -1,0 +1,22 @@
+﻿[project]
+name = "lc-study"
+version = "0.1.0"
+description = "Email Agent - 邮件助手"
+requires-python = ">=3.13"
+dependencies = [
+    "aiomysql>=0.3.2",
+    "alibabacloud-oss-v2>=1.2.4",
+    "fastapi>=0.128.0",
+    "langchain>=1.2.3",
+    "langgraph>=0.7.60",
+    "python-dotenv>=1.2.1",
+    "sse-starlette>=3.0.0",
+    "uvicorn[standard]>=0.40.0",
+]
+
+[tool.uv]
+index-url = "https://pypi.tuna.tsinghua.edu.cn/simple"
+
+[[tool.uv.index]]
+url = "https://pypi.tuna.tsinghua.edu.cn/simple"
+default = true

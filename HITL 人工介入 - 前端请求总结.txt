@@ -1,0 +1,360 @@
+# HITL 人工介入 - 前端请求方式总结
+
+**日期**: 2026-06-09  
+**项目**: email_app (LangChain + FastAPI 邮件助手)  
+**主题**: Human-In-The-Loop 人工介入的前端请求方式
+
+---
+
+##  完整流程概览
+
+```
+用户 → 触发中断 → 前端显示确认界面 → 用户决策 → 发送请求 → Agent 恢复执行
+```
+
+---
+
+## 📋 **三种人工决策的请求体**
+
+### 1️ **Approve（批准）** - 同意执行工具
+
+```json
+{
+  "thread_id": "你的 thread_id",
+  "interrupt_decision": {
+    "type": "approve"
+  }
+}
+```
+
+**说明**：
+- 同意执行工具，使用原始参数
+- 工具会立即执行
+
+**示例**：
+```json
+{
+  "thread_id": "b9bdcc59-f4d3-498d-ad07-f2351e141a3b",
+  "interrupt_decision": {
+    "type": "approve"
+  }
+}
+```
+
+---
+
+### 2️ **Reject（拒绝）** - 拒绝执行工具
+
+```json
+{
+  "thread_id": "你的 thread_id",
+  "interrupt_decision": {
+    "type": "reject"
+  }
+}
+```
+
+**说明**：
+- 拒绝执行工具
+- 工具不会执行
+- Agent 会收到 `ToolMessage("Cancelled")`
+
+**示例**：
+```json
+{
+  "thread_id": "b9bdcc59-f4d3-498d-ad07-f2351e141a3b",
+  "interrupt_decision": {
+    "type": "reject"
+  }
+}
+```
+
+---
+
+### 3️⃣ **Edit（编辑）** - 修改参数后执行
+
+```json
+{
+  "thread_id": "你的 thread_id",
+  "interrupt_decision": {
+    "type": "edit",
+    "args": {
+      // 修改后的工具参数
+    }
+  }
+}
+```
+
+**说明**：
+- 修改工具参数后执行
+- `args` 的内容由工具定义决定
+- 工具会使用修改后的参数执行
+
+**示例（邮件 Agent）**：
+```json
+{
+  "thread_id": "b9bdcc59-f4d3-498d-ad07-f2351e141a3b",
+  "interrupt_decision": {
+    "type": "edit",
+    "args": {
+      "to": "newemail@example.com",
+      "subject": "修改后的主题",
+      "body": "修改后的邮件内容"
+    }
+  }
+}
+```
+
+---
+
+### 4️⃣ **Respond（回复）** - 直接回复工具调用
+
+```json
+{
+  "thread_id": "你的 thread_id",
+  "interrupt_decision": {
+    "type": "respond",
+    "response": "回复内容"
+  }
+}
+```
+
+**说明**：
+- 跳过工具执行
+- 用户的回复直接成为工具调用的结果
+- 用于"询问用户"类型的工具
+
+**示例（询问用户工具）**：
+```json
+{
+  "thread_id": "b9bdcc59-f4d3-498d-ad07-f2351e141a3b",
+  "interrupt_decision": {
+    "type": "respond",
+    "response": "我更喜欢海边"
+  }
+}
+```
+
+---
+
+## 🔑 **字段说明**
+
+### **官方规定的字段（必须遵守）**
+
+| **字段** | **类型** | **必填** | **说明** |
+|---------|---------|---------|---------|
+| `thread_id` | string | ✅ | 对话线程 ID，用于恢复中断 |
+| `interrupt_decision` | object | ✅ | 决策对象 |
+| `interrupt_decision.type` | string | ✅ | 决策类型：approve/reject/edit/respond |
+| `interrupt_decision.args` | object | ️ | 仅 `type="edit"` 时需要 |
+| `interrupt_decision.response` | string | ⚠️ | 仅 `type="respond"` 时需要 |
+
+### **开发者自定义的内容**
+
+| **内容** | **说明** | **示例** |
+|---------|---------|---------|
+| 工具参数名 | 由工具定义决定 | `to`, `subject`, `body` |
+| allowed_decisions | 允许哪些决策类型 | `["approve", "reject"]` |
+| description | 中断提示文案 | `"请确认发送邮件操作"` |
+
+---
+
+## 🎯 **完整测试流程**
+
+### **第一步：触发中断**
+
+```json
+POST /api/v1/chat/send
+{
+  "thread_id": "test-001",
+  "message": "请帮我发送邮件给 test@example.com，主题是测试，内容是你好"
+}
+```
+
+**响应（SSE 流）**：
+```
+event: interrupt
+data: {
+  "type": "interrupt",
+  "interrupt": {
+    "reason": "需要人工确认",
+    "details": [{
+      "action_requests": [{
+        "name": "send_email",
+        "args": {
+          "to": "test@example.com",
+          "subject": "测试",
+          "body": "你好"
+        }
+      }]
+    }]
+  }
+}
+```
+
+---
+
+### **第二步：发送决策（三选一）**
+
+#### **选项 A：Approve**
+```json
+POST /api/v1/chat/send
+{
+  "thread_id": "test-001",
+  "interrupt_decision": {
+    "type": "approve"
+  }
+}
+```
+
+#### **选项 B：Reject**
+```json
+POST /api/v1/chat/send
+{
+  "thread_id": "test-001",
+  "interrupt_decision": {
+    "type": "reject"
+  }
+}
+```
+
+#### **选项 C：Edit**
+```json
+POST /api/v1/chat/send
+{
+  "thread_id": "test-001",
+  "interrupt_decision": {
+    "type": "edit",
+    "args": {
+      "to": "newemail@example.com",
+      "subject": "新主题",
+      "body": "新内容"
+    }
+  }
+}
+```
+
+---
+
+## 📊 **决策类型对比**
+
+| **决策类型** | **工具是否执行** | **参数来源** | **典型场景** |
+|------------|----------------|------------|------------|
+| ✅ approve | ✅ 执行 | 原始参数 | 同意发送邮件 |
+| ❌ reject |  不执行 | - | 取消操作 |
+| ✏️ edit | ✅ 执行 | 修改后的参数 | 修改收件人后发送 |
+| 💬 respond |  跳过 | 用户回复 | 回答"询问用户"工具 |
+
+---
+
+##  **前端实现示例**
+
+### **React 组件示例**
+
+```tsx
+function ApprovalCard({ interrupt, onDecision }) {
+  const [editArgs, setEditArgs] = useState({});
+  
+  const handleApprove = () => {
+    onDecision({ type: "approve" });
+  };
+  
+  const handleReject = () => {
+    onDecision({ type: "reject" });
+  };
+  
+  const handleEdit = () => {
+    onDecision({ 
+      type: "edit", 
+      args: editArgs 
+    });
+  };
+  
+  return (
+    <div className="approval-card">
+      <h3>确认操作：{interrupt.action_requests[0].name}</h3>
+      <pre>{JSON.stringify(interrupt.action_requests[0].args, null, 2)}</pre>
+      
+      <button onClick={handleApprove}>✅ 批准</button>
+      <button onClick={handleReject}>❌ 拒绝</button>
+      <button onClick={handleEdit}>✏️ 编辑</button>
+      
+      {showEditForm && (
+        <EditForm args={editArgs} onChange={setEditArgs} />
+      )}
+    </div>
+  );
+}
+```
+
+---
+
+## ⚠️ **注意事项**
+
+### **1. thread_id 必须一致**
+- 触发中断和发送决策必须使用**同一个** `thread_id`
+- 否则无法恢复中断状态
+
+### **2. 决策顺序**
+- 如果同时有多个工具调用被中断
+- 决策必须按照中断请求中的**顺序**提供
+
+### **3. allowed_decisions 限制**
+- 只能使用配置中允许的决策类型
+- 例如配置 `["approve", "reject"]` 时，不能使用 `edit`
+
+### **4. Edit 决策的参数**
+- 必须包含工具的所有必需参数
+- 参数名必须与工具定义一致
+
+---
+
+## 📝 **代码中的定义位置**
+
+### **工具定义（决定 args 的内容）**
+```python
+# email_app/agent/init_agent.py
+
+@tool
+async def send_email(to: str, subject: str, body: str):
+    """发送邮件"""
+    # ↑ 参数名决定了 edit 决策中 args 的键名
+```
+
+### **HITL 配置（决定允许的决策类型）**
+```python
+HumanInTheLoopMiddleware(
+    interrupt_on={
+        "send_email": {
+            "description": "请确认发送邮件操作",
+            "allowed_decisions": ["approve", "reject", "edit"]
+            # ↑ 决定前端可以显示哪些决策按钮
+        }
+    }
+)
+```
+
+---
+
+## 🎉 **总结**
+
+### **官方规定的（必须遵守）**
+- ✅ `type` 字段：approve / reject / edit / respond
+- ✅ `args` 键名：edit 决策必须用 `args` 包裹参数
+- ✅ `response` 键名：respond 决策必须用 `response` 包裹回复
+
+### **开发者自定义的（灵活配置）**
+- ✅ 工具参数名（决定 args 的内容）
+- ✅ allowed_decisions（允许哪些决策）
+- ✅ description（提示文案）
+
+### **记忆技巧**
+- **决策类型**（type）：官方说了算
+- **决策内容**（args/response）：开发者说了算
+- **中断规则**（interrupt_on）：开发者说了算
+
+---
+
+**文件位置**: `email_app/HITL 人工介入 - 前端请求总结.txt`  
+**创建时间**: 2026-06-09 16:00  
+**相关文档**: `开发日志-HITL 调试心得 - 完整版.txt`（详细调试过程）

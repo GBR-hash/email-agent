@@ -1,0 +1,683 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>邮件助手</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+tailwind.config = {
+  theme: {
+    extend: {
+      animation: { "blink": "blink 1s step-end infinite" },
+      keyframes: { "blink": { "0%,100%": { opacity: "1" }, "50%": { opacity: "0" } } }
+    }
+  }
+}
+</script>
+<style>
+  .scrollbar-thin::-webkit-scrollbar { width: 5px; }
+  .scrollbar-thin::-webkit-scrollbar-track { background: transparent; }
+  .scrollbar-thin::-webkit-scrollbar-thumb { background: #c4cdd6; border-radius: 3px; }
+
+  .msg-enter { animation: msgIn 0.25s ease-out; }
+  @keyframes msgIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+
+  /* ---- Sidebar: light & fresh ---- */
+  #sidebar {
+    background: #f0f4f8 !important;
+    color: #475569 !important;
+    border-right: 1px solid #dde4ed;
+  }
+  #sidebar h1 { color: #1e40af !important; }
+  #sidebar .border-gray-700 { border-color: #dde4ed !important; }
+  #sidebar .session-item {
+    color: #475569 !important;
+    border-radius: 10px;
+  }
+  #sidebar .session-item:hover { background: #e0e7f0 !important; }
+  #sidebar .session-item.bg-slate-300,
+  #sidebar .session-item[class*='bg-gray-700'] {
+    background: #d4dde8 !important;
+    color: #1e293b !important;
+  }
+  #sidebar button.w-full { background: #e2e8f0; color: #475569; }
+  #sidebar button.w-full:hover { background: #d4dde8; }
+  #sidebar .text-slate-400 { color: #94a3b8 !important; }
+
+  /* ---- Chat area: visible pattern ---- */
+  #chat-messages {
+    background-color: #e2ecf4;
+    background-image:
+      radial-gradient(circle at 15px 15px, #c8d6e3 1.5px, transparent 1.5px),
+      radial-gradient(circle at 5px 5px, #c8d6e3 1px, transparent 1px);
+    background-size: 30px 30px, 30px 30px;
+  }
+
+  /* ---- Main area ---- */
+  main { background: #e2ecf4 !important; }
+
+  /* ---- Avatars ---- */
+  .msg-avatar {
+    width: 34px; height: 34px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 17px; flex-shrink: 0; box-shadow: 0 1px 4px rgba(0,0,0,0.10);
+  }
+  .msg-avatar.user { background: #3b82f6; color: #fff; }
+  .msg-avatar.assistant { background: #10b981; color: #fff; }
+  .msg-row { display: flex; align-items: flex-end; gap: 10px; }
+  .msg-row.user { justify-content: flex-end; }
+  .msg-row.assistant { justify-content: flex-start; }
+
+  /* ---- Bubbles ---- */
+  .msg-row.user > div:first-child {
+    background: #3b82f6 !important;
+  }
+  .msg-row.assistant > div:last-child {
+    background: #fff !important;
+    box-shadow: 0 1px 5px rgba(0,0,0,0.06);
+  }
+</style>
+</head>
+<body class="h-screen flex bg-white">
+
+<!-- Sidebar overlay (mobile) -->
+<div id="sidebar-overlay" class="fixed inset-0 bg-black/50 z-20 hidden md:hidden" onclick="toggleSidebar()"></div>
+
+<!-- ====== Sidebar ====== -->
+<aside id="sidebar" class="fixed md:static inset-y-0 left-0 z-30 w-64 bg-slate-50 text-slate-600 flex flex-col transform -translate-x-full md:translate-x-0 transition-transform duration-200">
+  <div class="p-4 border-b border-gray-700 flex items-center justify-between shrink-0">
+    <h1 class="text-blue-800 font-semibold text-lg">📧 邮件助手</h1>
+    <button onclick="toggleSidebar()" class="md:hidden text-slate-400 hover:text-slate-600 p-1">✕</button>
+  </div>
+  <div class="p-3 shrink-0">
+    <button onclick="createSession()" class="w-full flex items-center gap-2 px-3 py-2 text-sm bg-slate-200 hover:bg-slate-300 rounded-lg transition-colors text-slate-700">
+      <span class="text-lg leading-none">+</span> 新建会话
+    </button>
+  </div>
+  <div id="session-list" class="flex-1 overflow-y-auto scrollbar-thin  px-2">
+    <div class="text-center text-slate-400 text-sm py-8">加载中...</div>
+  </div>
+  <div class="p-3 border-t border-slate-200 text-xs text-slate-400 text-center shrink-0">
+    user: demo_user
+  </div>
+</aside>
+
+<!-- ====== Main ====== -->
+<main class="flex-1 flex flex-col min-w-0 bg-gray-50">
+
+  <!-- Mobile top bar -->
+  <header class="md:hidden flex items-center gap-3 px-4 py-3 bg-white border-b shrink-0">
+    <button onclick="toggleSidebar()" class="text-slate-500 p-1 text-lg">☰</button>
+    <span id="mobile-title" class="font-medium text-slate-700 truncate">邮件助手</span>
+  </header>
+
+  <!-- Messages area -->
+  <div id="chat-messages" class="flex-1 overflow-y-auto scrollbar-thin px-4 py-6">
+    <div id="messages-container" class="max-w-3xl mx-auto space-y-4">
+      <div id="welcome-msg" class="text-center py-12">
+        <div class="text-5xl mb-4">📬</div>
+        <h2 class="text-xl font-semibold text-gray-700 mb-2">欢迎使用邮件助手</h2>
+        <p class="text-gray-500 text-sm">我可以帮你查收件箱、发送邮件，需要时请先认证身份</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- HITL Card -->
+  <div id="hitl-container" class="max-w-3xl mx-auto w-full px-4 hidden shrink-0">
+    <div class="bg-amber-50 border border-amber-300 rounded-xl p-4 mb-3 shadow-sm">
+      <div class="flex items-start gap-3">
+        <span class="text-2xl shrink-0">⚠️</span>
+        <div class="flex-1 min-w-0">
+          <div class="font-medium text-amber-800 text-sm mb-1">需要人工确认</div>
+          <div id="hitl-reason" class="text-amber-700 text-sm mb-3"></div>
+          <div id="hitl-fields" class="space-y-2 mb-3"></div>
+          <div id="hitl-revise-row" class="mb-3">
+            <textarea id="hitl-revise-input" rows="2" placeholder="修改说明，如：用正式语气重写…" class="w-full border border-amber-300 rounded-lg p-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400"></textarea>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button onclick="hitlDecide('approve')" class="px-4 py-1.5 text-sm bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors">✓ 批准发送</button>
+            <button onclick="hitlDecide('reject')" class="px-4 py-1.5 text-sm bg-red-500 text-white rounded-lg hover:bg-red-600 transition-colors">✕ 拒绝</button>
+            <button onclick="hitlDecide('revise')" class="px-4 py-1.5 text-sm bg-purple-500 text-white rounded-lg hover:bg-purple-600 transition-colors">✨ 让AI重写</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Input area -->
+  <div class="border-t border-gray-200 px-4 py-3 shrink-0">
+    <div class="max-w-3xl mx-auto flex items-end gap-2">
+      <textarea id="chat-input" rows="1" placeholder="输入消息..."
+        class="flex-1 resize-none border border-gray-300 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400 focus:border-transparent max-h-32"
+        onkeydown="handleInputKey(event)"
+        oninput="autoResize(this)"></textarea>
+      <button id="send-btn" onclick="sendMessage()"
+        class="shrink-0 px-4 py-2.5 bg-blue-600 text-white rounded-xl hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors text-sm font-medium">
+        发送
+      </button>
+    </div>
+    <p id="input-hint" class="text-center text-xs text-slate-400 mt-2">Enter 发送，Shift+Enter 换行</p>
+  </div>
+</main>
+
+<script>
+"use strict";
+
+// ==================== Constants ====================
+const USER_ID = "demo_user";
+const BIZ_TYPE = "email";
+const API = "/email/api/v1";
+
+// ==================== State ====================
+let state = {
+  sessions: [],
+  currentThreadId: null,
+  messages: [],
+  isStreaming: false,
+  abortController: null,
+  interruptData: null
+};
+
+// ==================== DOM Helpers ====================
+const $ = (sel) => document.querySelector(sel);
+const sessionList = $("#session-list");
+const messagesContainer = $("#messages-container");
+const chatMessages = $("#chat-messages");
+const chatInput = $("#chat-input");
+const sendBtn = $("#send-btn");
+const welcomeMsg = $("#welcome-msg");
+const mobileTitle = $("#mobile-title");
+const hitlContainer = $("#hitl-container");
+const inputHint = $("#input-hint");
+const sidebar = $("#sidebar");
+const overlay = $("#sidebar-overlay");
+
+// ==================== Sidebar ====================
+function toggleSidebar() {
+  const hidden = sidebar.classList.contains("-translate-x-full");
+  sidebar.classList.toggle("-translate-x-full", !hidden);
+  sidebar.classList.toggle("translate-x-0", hidden);
+  overlay.classList.toggle("hidden", !hidden);
+}
+
+// ==================== API ====================
+async function api(method, path, body) {
+  const opts = { method, headers: { "Content-Type": "application/json" } };
+  if (body) opts.body = JSON.stringify(body);
+  const res = await fetch(`${API}${path}`, opts);
+  if (!res.ok) {
+    const err = await res.text().catch(() => res.statusText);
+    throw new Error(err || `HTTP ${res.status}`);
+  }
+  return res.json();
+}
+
+async function fetchSessions() {
+  state.sessions = await api("GET", `/sessions?user_id=${USER_ID}&biz_type=${BIZ_TYPE}`);
+  renderSessions();
+}
+
+async function createSession() {
+  const name = `会话 ${new Date().toLocaleString("zh-CN", { month:"short", day:"numeric", hour:"2-digit", minute:"2-digit" })}`;
+  const data = await api("POST", "/sessions", { user_id: USER_ID, biz_type: BIZ_TYPE, name });
+  state.sessions.unshift(data);
+  state.currentThreadId = data.thread_id;
+  state.messages = [];
+  state.interruptData = null;
+  renderSessions();
+  renderMessages();
+  hideWelcome();
+  chatInput.focus();
+  updateMobileTitle(data.name);
+  setInputEnabled(true);
+  hitlContainer.classList.add("hidden");
+}
+
+async function deleteSession(threadId) {
+  if (!confirm("确定删除此会话？")) return;
+  try {
+    await api("DELETE", `/sessions/${threadId}`);
+    state.sessions = state.sessions.filter(s => s.thread_id !== threadId);
+    if (state.currentThreadId === threadId) {
+      state.currentThreadId = state.sessions.length > 0 ? state.sessions[0].thread_id : null;
+      state.messages = [];
+      state.interruptData = null;
+      hitlContainer.classList.add("hidden");
+      if (state.currentThreadId) {
+        await loadMessages(state.currentThreadId);
+      }
+    }
+    renderSessions();
+    renderMessages();
+    updateMobileTitleFromState();
+    setInputEnabled(true);
+  } catch (e) {
+    alert("删除失败: " + e.message);
+  }
+}
+
+async function loadMessages(threadId) {
+  try {
+    const data = await api("GET", `/sessions/${threadId}/messages`);
+    state.messages = (data.messages || []).map(m => ({ role: m.role, content: m.content, streaming: false }));
+    if (data.has_interrupt) {
+      state.interruptData = data.interrupt;
+      renderHitlCard();
+      setInputForInterrupt();
+    }
+    renderMessages();
+    if (state.messages.length > 0) hideWelcome();
+    else welcomeMsg.classList.remove("hidden");
+  } catch (e) {
+    state.messages = [];
+    renderMessages();
+  }
+}
+
+// ==================== SSE Core ====================
+async function* sseStream(body) {
+  state.abortController = new AbortController();
+  const res = await fetch(`${API}/chat/send`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal: state.abortController.signal
+  });
+  if (!res.ok) {
+    const err = await res.text().catch(() => res.statusText);
+    throw new Error(err || `HTTP ${res.status}`);
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      buffer = buffer.replace(/\r\n/g, "\n");
+      const parts = buffer.split("\n\n");
+      buffer = parts.pop() || "";
+      for (const part of parts) {
+        const lines = part.split("\n");
+        let eventType = "";
+        let dataStr = "";
+        for (const line of lines) {
+          if (line.startsWith("event: ")) eventType = line.slice(7).trim();
+          else if (line.startsWith("data: ")) dataStr = line.slice(6);
+        }
+        if (dataStr) {
+          try { yield { event: eventType, data: JSON.parse(dataStr) }; }
+          catch (_) { /* skip */ }
+        }
+      }
+    }
+    // Process remaining buffer
+    if (buffer.trim()) {
+      const lines = buffer.split("\n");
+      let eventType = "", dataStr = "";
+      for (const line of lines) {
+        if (line.startsWith("event: ")) eventType = line.slice(7).trim();
+        else if (line.startsWith("data: ")) dataStr = line.slice(6);
+      }
+      if (dataStr) {
+        try { yield { event: eventType, data: JSON.parse(dataStr) }; }
+        catch (_) { /* skip */ }
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+// ==================== Send Message ====================
+async function sendMessage() {
+  const msg = chatInput.value.trim();
+  if (!msg || state.isStreaming || !state.currentThreadId) return;
+  if (state.interruptData) return; // Must resolve HITL first
+
+  addMessage("user", msg);
+  chatInput.value = "";
+  chatInput.style.height = "auto";
+  hideWelcome();
+
+  setStreaming(true);
+  const placeholder = addMessage("assistant", "", true);
+  let content = "";
+
+  try {
+    for await (const { event, data } of sseStream({ thread_id: state.currentThreadId, message: msg })) {
+      if (event === "message" && data.type === "message" && data.content) {
+        content += data.content;
+        updateAssistantContent(placeholder, content);
+        scrollToBottom();
+      } else if (event === "interrupt") {
+        // Finalize current assistant content
+        finalizeAssistant(placeholder, content);
+        content = "";
+        // Show HITL card
+        state.interruptData = data.interrupt || data;
+        renderHitlCard();
+        setInputForInterrupt();
+        return; // Stream ends here for HITL
+      } else if (event === "done") {
+        // Normal completion
+      } else if (event === "error") {
+        placeholder.innerHTML = `<span class="text-red-500">⚠ ${escapeHtml(data.error || "未知错误")}</span>`;
+        placeholder.classList.remove("streaming");
+        updateMessageState("assistant", "");
+      }
+    }
+  } catch (e) {
+    if (e.name !== "AbortError") {
+      placeholder.innerHTML = `<span class="text-red-500">⚠ 错误: ${escapeHtml(e.message)}</span>`;
+      placeholder.classList.remove("streaming");
+    }
+  } finally {
+    finalizeAssistant(placeholder, content);
+    setStreaming(false);
+    if (!state.interruptData) setInputEnabled(true);
+  }
+}
+
+// ==================== HITL Decisions ====================
+function getHitlActionRequests() {
+  if (!state.interruptData) return [];
+  let result = [];
+  if (Array.isArray(state.interruptData.details)) {
+    for (const d of state.interruptData.details) {
+      if (d && d.action_requests) result.push(...d.action_requests);
+    }
+  }
+  return result;
+}
+
+async function hitlDecide(type) {
+  const actionRequests = getHitlActionRequests();
+  const ar = actionRequests[0];
+  const toolName = ar ? ar.name : "";
+
+  let decision;
+  if (type === "approve") {
+    decision = { type: "approve" };
+  } else if (type === "reject") {
+    decision = { type: "reject", message: "用户拒绝执行此操作" };
+  } else if (type === "revise") {
+    const msgEl = document.querySelector("#hitl-revise-input");
+    const msg = msgEl ? msgEl.value.trim() : "";
+    decision = { type: "reject", message: "用户要求：" + msg };
+  }
+
+  hitlContainer.classList.add("hidden");
+  state.interruptData = null;
+
+  const labels = { approve: "已批准发送", reject: "已拒绝", revise: "已要求AI重写" };
+  addMessage("system", "⚡ " + (labels[type] || type));
+
+  setStreaming(true);
+  const placeholder = addMessage("assistant", "", true);
+  let content = "";
+
+  try {
+    for await (const { event, data } of sseStream({ thread_id: state.currentThreadId, interrupt_decision: decision })) {
+      if (event === "message" && data.type === "message" && data.content) {
+        content += data.content;
+        updateAssistantContent(placeholder, content);
+        scrollToBottom();
+      } else if (event === "interrupt") {
+        finalizeAssistant(placeholder, content);
+        content = "";
+        state.interruptData = data.interrupt || data;
+        renderHitlCard();
+        setInputForInterrupt();
+        return;
+      } else if (event === "error") {
+        placeholder.innerHTML = '<span class="text-red-500">⚠ ' + escapeHtml(data.error || "未知错误") + '</span>';
+        placeholder.classList.remove("streaming");
+        updateMessageState("assistant", "");
+      }
+    }
+  } catch (e) {
+    if (e.name !== "AbortError") {
+      placeholder.innerHTML = '<span class="text-red-500">⚠ 错误: ' + escapeHtml(e.message) + '</span>';
+      placeholder.classList.remove("streaming");
+    }
+  } finally {
+    finalizeAssistant(placeholder, content);
+    setStreaming(false);
+    if (!state.interruptData) setInputEnabled(true);
+  }
+}
+
+function renderHitlCard() {
+  if (!state.interruptData) return;
+  const reason = state.interruptData.reason || "需要人工确认";
+
+  const actionRequests = getHitlActionRequests();
+  const ar = actionRequests[0];
+  const toolName = ar ? ar.name : "";
+  const toolArgs = ar ? ar.args : {};
+
+  const reasonEl = document.querySelector("#hitl-reason");
+  if (reasonEl) reasonEl.textContent = reason + (toolName ? " \u2014 " + toolName : "");
+
+  // Render nice labeled fields
+  const fieldsDiv = document.querySelector("#hitl-fields");
+  fieldsDiv.innerHTML = "";
+  const fieldLabels = { to: "收件人", subject: "主题", body: "正文" };
+  for (const [key, value] of Object.entries(toolArgs)) {
+    const label = fieldLabels[key] || key;
+    const isLong = key === "body";
+    const escaped = escapeHtml(String(value));
+    fieldsDiv.innerHTML +=
+      '<div>' +
+        '<label class="block text-xs font-medium text-amber-700 mb-1">' + escapeHtml(label) + '</label>' +
+        (isLong
+          ? '<textarea data-hitl-field="' + escapeHtml(key) + '" rows="3" class="w-full border border-amber-300 rounded-lg p-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400 resize-y">' + escaped + '</textarea>'
+          : '<input data-hitl-field="' + escapeHtml(key) + '" value="' + escaped + '" class="w-full border border-amber-300 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400">') +
+      '</div>';
+  }
+
+  // Reset revision input
+  const reviseInput = document.querySelector("#hitl-revise-input");
+  if (reviseInput) reviseInput.value = "";
+
+  hitlContainer.classList.remove("hidden");
+  scrollToBottom();
+}
+
+// ==================== UI State Helpers ====================
+function setStreaming(v) {
+  state.isStreaming = v;
+  sendBtn.disabled = v;
+  sendBtn.textContent = v ? "…" : "发送";
+  chatInput.disabled = v;
+}
+
+function setInputForInterrupt() {
+  chatInput.disabled = true;
+  chatInput.placeholder = "请先处理上方的确认请求";
+  sendBtn.disabled = true;
+  sendBtn.textContent = "等待确认";
+  inputHint.textContent = "请点击上方的 批准 / 拒绝 / 编辑 来处理确认请求";
+  inputHint.className = "text-center text-xs text-amber-600 mt-2";
+}
+
+function setInputEnabled(v) {
+  chatInput.disabled = !v;
+  chatInput.placeholder = "输入消息...";
+  sendBtn.disabled = !v;
+  sendBtn.textContent = "发送";
+  inputHint.textContent = "Enter 发送，Shift+Enter 换行";
+  inputHint.className = "text-center text-xs text-slate-400 mt-2";
+}
+
+// ==================== Messages Rendering ====================
+function addMessage(role, content, streaming = false) {
+  state.messages.push({ role, content, streaming });
+  return renderMessageBubble({ role, content, streaming });
+}
+
+function renderMessageBubble(msg) {
+  const div = document.createElement("div");
+  div.className = "msg-enter";
+
+  if (msg.role === "system") {
+    div.innerHTML = `<div class="text-xs text-gray-400 italic text-center py-1">${escapeHtml(msg.content)}</div>`;
+  } else if (msg.role === "user") {
+    div.innerHTML = `<div class="msg-row user">
+      <div class="max-w-[75%7%5D bg-blue-600 text-white rounded-2xl rounded-br-md px-4 py-2.5 text-sm leading-relaxed shadow-sm whitespace-pre-wrap break-words">${escapeHtml(msg.content)}</div>
+      <div class="msg-avatar user">👄</div>
+    </div>`;
+  } else if (msg.role === "assistant") {
+    const sc = msg.streaming ? " streaming" : "";
+    div.innerHTML = `<div class="msg-row assistant">
+      <div class="msg-avatar assistant">📧</div>
+      <div class="max-w-[75%%5D bg-white border border-gray-200 rounded-2xl rounded-bl-md px-4 py-2.5 text-sm leading-relaxed shadow-sm${sc}"><span class="msg-content whitespace-pre-wrap break-words">${escapeHtml(msg.content)}</span>${msg.streaming ? '<span class="blink-cursor text-blue-500 font-bold">|</span>' : ""}</div>
+    </div>`;
+  }
+  messagesContainer.appendChild(div);
+  scrollToBottom();
+  return div;
+}
+
+function updateAssistantContent(el, content) {
+  const span = el.querySelector(".msg-content");
+  if (span) span.textContent = content;
+}
+
+function finalizeAssistant(el, content) {
+  if (!el) return;
+  el.classList.remove("streaming");
+  const cursor = el.querySelector(".blink-cursor");
+  if (cursor) cursor.remove();
+  const span = el.querySelector(".msg-content");
+  if (span) span.textContent = content;
+  if (!content) {
+    el.remove();
+    // Remove from state
+    const i = state.messages.findLastIndex(m => m.streaming && m.role === "assistant");
+    if (i >= 0) state.messages.splice(i, 1);
+  }
+}
+
+function updateMessageState(role, content) {
+  const i = state.messages.findLastIndex(m => m.role === role && m.streaming);
+  if (i >= 0) {
+    state.messages[i].content = content;
+    state.messages[i].streaming = false;
+  }
+}
+
+function renderMessages() {
+  messagesContainer.innerHTML = "";
+  state.messages.forEach(m => renderMessageBubble(m));
+  if (state.interruptData) renderHitlCard();
+  if (state.messages.length === 0) welcomeMsg.classList.remove("hidden");
+}
+
+function hideWelcome() { welcomeMsg.classList.add("hidden"); }
+function scrollToBottom() { requestAnimationFrame(() => { chatMessages.scrollTop = chatMessages.scrollHeight; }); }
+
+// ==================== Sessions UI ====================
+function renderSessions() {
+  if (state.sessions.length === 0) {
+    sessionList.innerHTML = '<div class="text-center text-slate-400 text-sm py-8">暂无会话</div>';
+    return;
+  }
+  sessionList.innerHTML = state.sessions.map(s => {
+    const active = s.thread_id === state.currentThreadId;
+    const time = formatTime(s.updated_at || s.created_at);
+    return `<div class="session-item group flex items-center gap-2 px-3 py-2.5 rounded-lg cursor-pointer transition-colors mb-0.5 ${active ? "bg-slate-300 text-slate-900" : "hover:bg-slate-200 text-slate-600"}"
+          data-thread-id="${escapeHtml(s.thread_id)}">
+        <span class="truncate flex-1 text-sm">${escapeHtml(s.name)}</span>
+        <span class="text-xs ${active ? "text-gray-400" : "text-gray-600"} shrink-0">${time}</span>
+        <button class="shrink-0 opacity-0 group-hover:opacity-100 text-slate-400 hover:text-red-500 p-0.5 transition-all"
+                data-action="delete" data-tid="${escapeHtml(s.thread_id)}" title="删除">🗑</button>
+      </div>`;
+  }).join("");
+
+  sessionList.querySelectorAll(".session-item").forEach(el => {
+    el.addEventListener("click", () => selectSession(el.dataset.threadId));
+  });
+  sessionList.querySelectorAll("[data-action='delete']").forEach(btn => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      deleteSession(btn.dataset.tid);
+    });
+  });
+}
+
+async function selectSession(threadId) {
+  if (threadId === state.currentThreadId) return;
+  state.currentThreadId = threadId;
+  state.interruptData = null;
+  hitlContainer.classList.add("hidden");
+  setInputEnabled(true);
+  await loadMessages(threadId);
+  renderSessions();
+  updateMobileTitleFromState();
+  if (state.messages.length > 0) hideWelcome();
+  chatInput.focus();
+}
+
+function updateMobileTitle(name) { mobileTitle.textContent = name; }
+function updateMobileTitleFromState() {
+  const s = state.sessions.find(s => s.thread_id === state.currentThreadId);
+  updateMobileTitle(s ? s.name : "邮件助手");
+}
+
+function formatTime(isoStr) {
+  try {
+    const d = new Date(isoStr);
+    const now = new Date();
+    const diff = now - d;
+    if (diff < 60000) return "刚刚";
+    if (diff < 3600000) return Math.floor(diff/60000) + "分钟前";
+    if (diff < 86400000) return Math.floor(diff/3600000) + "小时前";
+    return (d.getMonth()+1) + "/" + d.getDate();
+  } catch(_) { return ""; }
+}
+
+// ==================== Input ====================
+function handleInputKey(e) {
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    sendMessage();
+  }
+}
+function autoResize(el) {
+  el.style.height = "auto";
+  el.style.height = Math.min(el.scrollHeight, 128) + "px";
+}
+
+// ==================== Utils ====================
+function escapeHtml(str) {
+  const div = document.createElement("div");
+  div.textContent = str;
+  return div.innerHTML;
+}
+
+// ==================== Init ====================
+async function init() {
+  try {
+    await fetchSessions();
+    if (state.sessions.length > 0) {
+      state.currentThreadId = state.sessions[0].thread_id;
+      await loadMessages(state.sessions[0].thread_id);
+      updateMobileTitleFromState();
+      if (state.messages.length > 0) hideWelcome();
+    } else {
+      await createSession();
+    }
+  } catch (e) {
+    console.error("初始化失败:", e);
+    sessionList.innerHTML = `<div class="text-center text-red-400 text-sm py-8">连接失败<br><span class="text-xs">${escapeHtml(e.message)}</span></div>`;
+  }
+}
+
+init();
+</script>
+</body>
+</html>
